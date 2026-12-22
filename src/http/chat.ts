@@ -21,7 +21,7 @@ export function chatRouter() {
       await runGenieTurn({ userId: req.user!.id, conversationId: typeof conversation_id === 'string' ? conversation_id : undefined, text: message, emit: send });
     } catch (e: any) {
       console.error('[chat]', e);
-      send({ type: 'error', message: e instanceof DomainError ? e.message : 'Genie hit an error. Please try again.' } as any);
+      send({ type: 'error', message: e instanceof DomainError ? e.message : [429, 503].includes(e?.status) ? 'Genie is very busy right now. Please try again in a minute.' : 'Genie hit an error. Please try again.' } as any);
     }
     res.end();
   });

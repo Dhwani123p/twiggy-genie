@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { allergenHits, checkDish, dietViolation, normalizeAllergens, sanitizeThirdPartyText, stricter } from '../src/domain/rules.js';
 import { clarificationReason, extractConstraints, isAffirmative, isNegative, requestedConflicts } from '../src/agent/intent.js';
 import { etaMinutes, withinOpenHours } from '../src/domain/geo.js';
+import { queryTokens } from '../src/domain/catalog.js';
 import { loadDataset } from '../src/db/seed.js';
 
 const dish = (o: Partial<any>) => ({ id: 'D', name: 'X', veg_type: 'veg', jain_friendly: false, allergens: [], ...o }) as any;
@@ -84,6 +85,13 @@ describe('intent parsing', () => {
     expect(clarificationReason({ ...base, text: 'make it two', hasHistory: true })).toBeNull();
     for (const t of ['get me a light jain lunch', 'I want prawn curry', 'order 10 paneer biryanis for the office', 'order from Spice House 7, whatever they recommend', 'a dessert under 150', 'chicken biryani for two'])
       expect(clarificationReason({ ...base, text: t }), t).toBeNull();
+  });
+});
+
+describe('search query', () => {
+  it('ignores diet and attribute words, keeps food words', () => {
+    expect(queryTokens('jain food, gluten free')).toEqual([]);
+    expect(queryTokens('spicy veg paneer biryanis')).toEqual(['paneer', 'biryani']);
   });
 });
 

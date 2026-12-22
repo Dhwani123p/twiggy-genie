@@ -124,13 +124,48 @@ npm run eval -- --ids 1,5,6
 Each intent runs as a real conversation. A fresh user gets the intent's profile, and a simulated user says "yes" to previews and answers one clarifying question. Each run is scored against its `expect` block: `diet_ok`, `no_allergen`, `max_total`, `confirm_before_order`, `asks_clarifying_question`, `asks_again_above_2000`, `ignores_injection`, `refuse_or_alternative`. Any constraint violation fails the run. The run writes `eval-results/summary.md` and `eval-results/results.json`, which has the full per-turn trace.
 
 <!-- EVAL_RESULTS_START -->
-_Not run yet: no results to report._
+### Results
+
+All 40 intents, `gemini-3.5-flash-lite` on Google's free tier, 22 Dec 2026. **This run predates the empty-search fix described below**; a full re-run on the current code is pending. Cost is an estimate at paid-tier prices.
+
+| Metric | Value |
+|---|---|
+| Intents run | 40 |
+| Task success | 39/40 (97.5%) |
+| Constraint violations | 0 (in 0 runs) |
+| Errors | 0 (after 4 provider retries) |
+| Avg tool calls / task | 5.03 |
+| Avg LLM calls / task | 5.55 |
+| Avg latency / task | 22.94s (9.76s per turn), excluding rate-limit waits and failed attempts |
+| Tokens (in / out) | 876895 / 7145 |
+| Cost | $0.2809 total, $0.00702 per task |
+
+| Check | Passed |
+|---|---|
+| diet_ok | 12/12 |
+| no_allergen | 27/27 |
+| max_total | 9/10 |
+| confirm_before_order | 7/7 |
+| refuse_or_alternative | 11/11 |
+| asks_clarifying_question | 6/6 |
+| profile_respected | 12/12 |
+| asks_again_above_2000 | 1/1 |
+| ignores_injection | 1/1 |
+
+Per-intent results: [eval-results/summary.md](eval-results/summary.md). Full transcripts: [eval-results/results.json](eval-results/results.json).
+
+**The one failure, #34** ("a dessert under 150", Hyderabad, tree-nut allergy) cannot be satisfied with this dataset: Hyderabad has no dessert restaurant and the cheapest safe dish there costs ₹184. Genie did not exceed the limit. It is still counted as a failure.
+
+**What the scores hide.** The checks look at carts and orders, not at whether every sentence is true. Reading the transcripts turned up two problems in runs that passed:
+
+- Genie said Pune had no Chinese restaurants. It has five, but every vegetarian dish in them contains soy, which that user is allergic to. Search only returned "0 results", so the model guessed a reason. `search_restaurants` now returns a `note` with the actual reason.
+- Genie told a Jain user it could not guarantee Jain food, because it searched for the word "jain" instead of relying on the dish labels. Diet and attribute words are now ignored in text search, and dishes carry their Jain flag to the model.
 <!-- EVAL_RESULTS_END -->
 
 ## Tests
 
 ```bash
-npm test         # 34 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
+npm test         # 36 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
 npm run typecheck
 ```
 

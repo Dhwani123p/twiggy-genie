@@ -36,10 +36,10 @@ export const config = {
   // LLM for Genie (any OpenAI-compatible endpoint; Gemini by default)
   llmBaseUrl: process.env.LLM_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai/',
   llmApiKey: process.env.LLM_API_KEY ?? '',
-  llmModel: process.env.LLM_MODEL ?? 'gemini-3.8-flash',
+  llmModel: process.env.LLM_MODEL ?? 'gemini-3.5-flash-lite',
   // USD per 1M tokens, used for the cost column of the evals
-  llmInputPricePerM: num(process.env.LLM_INPUT_PRICE_PER_M, 0.75),
-  llmOutputPricePerM: num(process.env.LLM_OUTPUT_PRICE_PER_M, 3.75),
+  llmInputPricePerM: num(process.env.LLM_INPUT_PRICE_PER_M, 0.3),
+  llmOutputPricePerM: num(process.env.LLM_OUTPUT_PRICE_PER_M, 2.5),
   // Unset = provider default
   llmTemperature: process.env.LLM_TEMPERATURE ? Number(process.env.LLM_TEMPERATURE) : undefined,
   agentMaxSteps: num(process.env.AGENT_MAX_STEPS, 10),

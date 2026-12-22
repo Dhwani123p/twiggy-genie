@@ -32,7 +32,7 @@ export function llmConfigured() {
 }
 
 export function createLlm(): LlmClient {
-  const client = new OpenAI({ apiKey: config.llmApiKey, baseURL: config.llmBaseUrl, maxRetries: Number(process.env.LLM_MAX_RETRIES ?? 4), timeout: 90_000 });
+  const client = new OpenAI({ apiKey: config.llmApiKey, baseURL: config.llmBaseUrl, maxRetries: Number(process.env.LLM_MAX_RETRIES ?? 3), timeout: 25_000 });
   return {
     model: config.llmModel,
     async complete(messages, tools, onText) {

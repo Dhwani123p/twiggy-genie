@@ -147,12 +147,16 @@ const STOPWORDS = new Set(
   ),
 );
 
+// Diet, allergen and attribute words are never in dish names; the profile and the typed filters
+// handle them. Matching them as text made "jain food" return nothing for Jain users.
+const ATTRIBUTE_WORDS = new Set('jain veg vegetarian vegan nonveg non eggetarian friendly gluten dairy lactose allergy allergic free no without spicy mild cheap'.split(' '));
+
 export function queryTokens(q: string): string[] {
   return q
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((t) => t && !STOPWORDS.has(t))
+    .filter((t) => t && !STOPWORDS.has(t) && !ATTRIBUTE_WORDS.has(t))
     .map((t) => (t.length > 4 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t));
 }
 
@@ -170,11 +174,42 @@ export interface SearchParams {
   limit?: number;
 }
 
+const NO_LIMITS: Constraints = { diet: 'nonveg', allergens: [] };
+
 export async function searchRestaurants(u: User, p: SearchParams) {
+  const found = await runSearch(u, p, userConstraints(u));
+  return { ...found, note: found.count ? null : await explainNoResults(u, p) };
+}
+
+/** Says why a search came back empty, so a client reports the real reason instead of guessing one. */
+async function explainNoResults(u: User, p: SearchParams): Promise<string> {
+  const city = p.city?.trim() || u.city;
+  const all = [...(await getCatalog()).restaurants.values()];
+  const inCity = all.filter((r) => r.city.toLowerCase() === city.toLowerCase());
+  if (!inCity.length) return `Twiggy does not deliver in ${city}.`;
+  if (p.cuisine) {
+    const wanted = p.cuisine.toLowerCase();
+    if (!all.some((r) => r.cuisine.toLowerCase().includes(wanted)))
+      return `"${p.cuisine}" is not a cuisine here. Cuisines: ${[...new Set(all.map((r) => r.cuisine))].sort().join(', ')}. Diet (including Jain) is already applied from the profile, so search without it.`;
+    if (!inCity.some((r) => r.cuisine.toLowerCase().includes(wanted))) return `There are no ${p.cuisine} restaurants in ${city}.`;
+  }
+  const unsafe = await runSearch(u, p, NO_LIMITS);
+  if (unsafe.count) {
+    const why = `the user's diet (${u.diet})${u.allergens.length ? ` or allergens (${u.allergens.join(', ')})` : ''}`;
+    return `${unsafe.count} open restaurant(s) in ${city} match, but every matching dish conflicts with ${why}.`;
+  }
+  if (p.max_price !== undefined) {
+    const { restaurants } = await runSearch(u, { ...p, max_price: undefined, limit: 30 }, userConstraints(u), true);
+    const cheapest = Math.min(...restaurants.flatMap((r) => r.top_dishes.map((d) => d.price)));
+    if (Number.isFinite(cheapest)) return `Nothing matches at or under ₹${p.max_price}. The cheapest suitable match costs ₹${cheapest}.`;
+  }
+  return `No open restaurant in ${city} matches all of these filters. Try fewer filters.`;
+}
+
+async function runSearch(u: User, p: SearchParams, constraints: Constraints, cheapestFirst = false) {
   const c = await getCatalog();
   const city = p.city?.trim() || u.city;
   const tokens = p.query ? queryTokens(p.query) : [];
-  const constraints = userConstraints(u);
   const results: Array<ReturnType<typeof publicRestaurant> & { matching_dishes: number; best_eta_minutes: number; top_dishes: ReturnType<typeof publicDish>[]; score: number }> = [];
 
   for (const r of c.restaurants.values()) {
@@ -203,6 +238,7 @@ export async function searchRestaurants(u: User, p: SearchParams) {
     if (!scored.length) continue;
     scored.sort((a, b) => b.score - a.score || b.d.rating - a.d.rating || a.d.price - b.d.price);
     const best = scored[0].score;
+    if (cheapestFirst) scored.sort((a, b) => a.d.price - b.d.price);
     results.push({
       ...publicRestaurant(r, u),
       matching_dishes: scored.length,

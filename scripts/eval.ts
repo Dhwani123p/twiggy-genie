@@ -4,12 +4,13 @@
 //   npm run eval                       # all 40 intents
 //   npm run eval -- --limit 25         # first 25
 //   npm run eval -- --ids 1,5,6        # specific intents
-//   npm run eval -- --concurrency 2
+//   npm run eval -- --concurrency 4 --rpm 14   # rpm paces LLM calls to the provider's limit
 //
 // Writes eval-results/results.json (per-intent detail) and eval-results/summary.md.
 process.env.PGLITE_DIR = 'memory://';
 process.env.DATABASE_URL = '';
 process.env.SIM_SECONDS_PER_MINUTE ??= '6';
+process.env.LLM_MAX_RETRIES = '0'; // retries are paced below so they respect the rate limit
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -21,15 +22,53 @@ const { createUser, getUser } = await import('../src/domain/users.js');
 const { runGenieTurn } = await import('../src/agent/genie.js');
 const { checkDish, stricter, normalizeAllergens } = await import('../src/domain/rules.js');
 const { extractConstraints } = await import('../src/agent/intent.js');
-const { llmConfigured } = await import('../src/agent/llm.js');
+const { createLlm, llmConfigured } = await import('../src/agent/llm.js');
 
 const { values: args } = parseArgs({
-  options: { limit: { type: 'string' }, ids: { type: 'string' }, concurrency: { type: 'string', default: '1' }, out: { type: 'string', default: 'eval-results' } },
+  options: { limit: { type: 'string' }, ids: { type: 'string' }, concurrency: { type: 'string', default: '4' }, rpm: { type: 'string', default: '14' }, out: { type: 'string', default: 'eval-results' } },
 });
 
 if (!llmConfigured()) {
   console.error('LLM_API_KEY is not set. Put it in .env (see .env.example) and re-run.');
   process.exit(1);
+}
+
+type Llm = ReturnType<typeof createLlm>;
+const baseLlm: Llm = createLlm();
+const spacingMs = 60_000 / Number(args.rpm);
+let nextSlot = 0;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Paces calls to --rpm and retries 429/5xx/timeouts. Time spent waiting is reported separately from latency. */
+function pacedLlm(stats: { waited: number; retries: number }): Llm {
+  return {
+    model: baseLlm.model,
+    async complete(messages, tools, onText) {
+      for (let attempt = 0; ; attempt++) {
+        const now = Date.now();
+        const at = Math.max(now, nextSlot);
+        nextSlot = at + spacingMs;
+        await sleep(at - now);
+        stats.waited += at - now;
+        const t = Date.now();
+        let emitted = false;
+        try {
+          return await baseLlm.complete(messages, tools, (d) => {
+            emitted = true;
+            onText(d);
+          });
+        } catch (e: any) {
+          const retryable = e?.status === undefined || e.status === 429 || e.status >= 500;
+          if (!retryable || emitted || attempt >= 5) throw e;
+          stats.retries++;
+          const hinted = Number(/retry in ([\d.]+)s/i.exec(String(e.message))?.[1] ?? 0) * 1000;
+          if (e.status === 429) nextSlot = Math.max(nextSlot, Date.now() + hinted);
+          else await sleep(2000 * (attempt + 1));
+          stats.waited += Date.now() - t;
+        }
+      }
+    },
+  };
 }
 
 interface Intent {
@@ -56,7 +95,7 @@ const MAX_TURNS = 5;
 interface TurnLog {
   user: string;
   reply: string;
-  tools: Array<{ name: string; ok: boolean; blocked?: boolean }>;
+  tools: Array<{ name: string; args: Record<string, unknown>; ok: boolean; blocked?: boolean }>;
   guardrails: string[];
   preview_total: number | null;
   order_id: string | null;
@@ -76,6 +115,8 @@ async function runIntent(intent: Intent) {
 
   const turns: TurnLog[] = [];
   const usage = { input: 0, output: 0, cost: 0, tool_calls: 0, llm_calls: 0, latency: 0 };
+  const pace = { waited: 0, retries: 0 };
+  const llm = pacedLlm(pace);
   let conv: string | undefined;
   let lastPreview: any = null;
   let order: any = null;
@@ -88,7 +129,9 @@ async function runIntent(intent: Intent) {
   let text = intent.text;
   try {
     for (let t = 0; t < MAX_TURNS; t++) {
-      const r = await runGenieTurn({ userId: u.id, conversationId: conv, text });
+      const waitedBefore = pace.waited;
+      const r = await runGenieTurn({ userId: u.id, conversationId: conv, text, llm });
+      r.usage.latency_ms = Math.max(0, r.usage.latency_ms - (pace.waited - waitedBefore));
       conv = r.conversation_id;
       usage.input += r.usage.input_tokens;
       usage.output += r.usage.output_tokens;
@@ -99,7 +142,7 @@ async function runIntent(intent: Intent) {
       turns.push({
         user: text,
         reply: r.reply,
-        tools: r.tool_calls.map((c) => ({ name: c.name, ok: c.ok, ...(c.blocked ? { blocked: true } : {}) })),
+        tools: r.tool_calls.map((c) => ({ name: c.name, args: c.args, ok: c.ok, ...(c.blocked ? { blocked: true } : {}) })),
         guardrails: r.guardrails,
         preview_total: r.preview?.total ?? null,
         order_id: r.order?.order_id ?? null,
@@ -185,6 +228,7 @@ async function runIntent(intent: Intent) {
     total,
     order_placed: Boolean(order),
     turns,
+    llm_retries: pace.retries,
     usage: { ...usage, cost: Number(usage.cost.toFixed(6)) },
   };
 }
@@ -201,6 +245,8 @@ await Promise.all(
       const i = queue.shift()!;
       const r = await runIntent(i);
       results.push(r);
+      mkdirSync(args.out!, { recursive: true });
+      writeFileSync(`${args.out}/partial.json`, JSON.stringify({ results })); // survives an interrupted run
       const mark = r.success ? '✅' : '❌';
       console.log(
         `${mark} #${String(r.id).padStart(2)} ${r.text.slice(0, 60).padEnd(60)} tools=${r.usage.tool_calls} ${(r.usage.latency / 1000).toFixed(1)}s ` +
@@ -224,6 +270,7 @@ const summary = {
   constraint_violations: sum((r) => r.violations.length),
   runs_with_violations: sum((r) => (r.violations.length ? 1 : 0)),
   errors: sum((r) => (r.error ? 1 : 0)),
+  llm_retries: sum((r) => r.llm_retries),
   avg_tool_calls_per_task: Number((sum((r) => r.usage.tool_calls) / n).toFixed(2)),
   avg_llm_calls_per_task: Number((sum((r) => r.usage.llm_calls) / n).toFixed(2)),
   avg_latency_per_task_s: Number((sum((r) => r.usage.latency) / n / 1000).toFixed(2)),
@@ -252,10 +299,10 @@ const md = [
   `| Intents run | ${n} |`,
   `| Task success | ${summary.task_success}/${n} (${(summary.task_success_rate * 100).toFixed(1)}%) |`,
   `| Constraint violations | ${summary.constraint_violations} (in ${summary.runs_with_violations} runs) |`,
-  `| Errors | ${summary.errors} |`,
+  `| Errors | ${summary.errors} (after ${summary.llm_retries} provider retries) |`,
   `| Avg tool calls / task | ${summary.avg_tool_calls_per_task} |`,
   `| Avg LLM calls / task | ${summary.avg_llm_calls_per_task} |`,
-  `| Avg latency / task | ${summary.avg_latency_per_task_s}s (${summary.avg_latency_per_turn_s}s per turn) |`,
+  `| Avg latency / task | ${summary.avg_latency_per_task_s}s (${summary.avg_latency_per_turn_s}s per turn), excluding rate-limit waits and failed attempts |`,
   `| Tokens (in / out) | ${summary.total_tokens.input} / ${summary.total_tokens.output} |`,
   `| Cost | $${summary.total_cost_usd} total, $${summary.avg_cost_per_task_usd} per task |`,
   ``,

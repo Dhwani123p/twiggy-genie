@@ -179,6 +179,18 @@ describe('MCP server over Streamable HTTP', () => {
     await m.close();
   });
 
+  it('explains empty searches with the real reason', async () => {
+    const soy = await mcpClient(srv.base, await evalToken(srv.base, { diet: 'veg', allergens: ['soy'], city: 'Pune', budget: 500 }));
+    expect((await soy.call('search_restaurants', { cuisine: 'Chinese' })).data.note).toMatch(/5 open restaurant.*allergens \(soy\)/);
+    expect((await soy.call('search_restaurants', { cuisine: 'Jain' })).data.note).toMatch(/not a cuisine/);
+    expect((await soy.call('search_restaurants', {})).data.note).toBeNull();
+    await soy.close();
+    const nut = await mcpClient(srv.base, await evalToken(srv.base, { diet: 'veg', allergens: ['tree_nut'], city: 'Hyderabad', budget: 500 }));
+    expect((await nut.call('search_restaurants', { cuisine: 'Chinese' })).data.note).toMatch(/no Chinese restaurants in Hyderabad/);
+    expect((await nut.call('search_restaurants', { max_price: 150 })).data.note).toMatch(/cheapest suitable match costs ₹184/);
+    await nut.close();
+  });
+
   it('carts hold one restaurant at a time', async () => {
     const m = await mcpClient(srv.base, await evalToken(srv.base, { diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 1000 }));
     await m.call('add_to_cart', { dish_id: 'D0001' }); // R001
