@@ -21,7 +21,7 @@ npm run build               # builds the web app
 npm start                   # http://localhost:3000, MCP at http://localhost:3000/mcp
 ```
 
-With no `DATABASE_URL`, the app uses embedded Postgres ([PGlite](https://pglite.dev)) in `./.data`. Set `DATABASE_URL` to a Neon or Supabase URL to use real Postgres; the same schema and SQL run on both. The schema is created and the dataset seeded automatically on first boot.
+With no `DATABASE_URL`, the app uses embedded Postgres ([PGlite](https://pglite.dev)) in `./.data`. Set `DATABASE_URL` to a Neon (or other Postgres) URL to use real Postgres; the same schema and SQL run on both. The schema is created and the dataset seeded automatically on first boot.
 
 For development with hot reload, run `npm run dev`: the API is on :3000 and Vite on :5173.
 
@@ -165,7 +165,7 @@ Per-intent results: [eval-results/summary.md](eval-results/summary.md). Full tra
 ## Tests
 
 ```bash
-npm test         # 36 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
+npm test         # 37 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
 npm run typecheck
 ```
 

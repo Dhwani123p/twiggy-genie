@@ -108,6 +108,7 @@ export async function placeOrder(u: User, confirmationId: string, acknowledgemen
     await clearCart(u, q);
     return o;
   });
+  ordersInProgress = true;
   orderEvents.emit('update', { userId: u.id, orderId: order.id });
   return trackOrder(u, order.id);
 }
@@ -234,15 +235,23 @@ export async function usualOrder(u: User) {
   return { restaurant_id: rid, restaurant_name: c.restaurants.get(rid)?.name, orders_from_here: count, favourite_dishes: dishes, total_past_orders: rows.length };
 }
 
+// The ticker only queries while an order may be in progress. Polling an idle database would keep
+// serverless Postgres (Neon) awake around the clock and burn its monthly compute allowance.
+let ordersInProgress = true; // true at boot: a restart may have left orders in flight
+
 /** Background ticker that advances active orders and pushes updates to listeners. */
 export function startSimulator() {
   const tick = async () => {
+    if (!ordersInProgress) return;
+    ordersInProgress = false; // an order placed while we query sets it back to true
     try {
       const db = await getDb();
       const q = db.query.bind(db);
       const active = await q(`SELECT * FROM orders WHERE status NOT IN ('DELIVERED','CANCELLED') LIMIT 500`);
+      if (active.length) ordersInProgress = true;
       for (const o of active) await syncOrder(q, o);
     } catch (e) {
+      ordersInProgress = true;
       console.error('[simulator]', e);
     }
   };

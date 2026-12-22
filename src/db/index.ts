@@ -36,8 +36,11 @@ async function openPg(url: string): Promise<Db> {
   const pool = new pg.default.Pool({
     connectionString: url,
     max: 5,
-    ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false },
+    ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : true, // verify the server certificate
+    connectionTimeoutMillis: 15_000,
   });
+  // Serverless Postgres drops idle connections when it suspends. Without a listener that would crash the process.
+  pool.on('error', (e) => console.warn('[db] idle connection closed:', e.message));
   const db: Db = {
     async query(sql, params = []) {
       const r = await pool.query(sql, params as any[]);
