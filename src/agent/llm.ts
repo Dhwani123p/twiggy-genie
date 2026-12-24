@@ -20,6 +20,8 @@ export interface LlmResult {
   /** extra_content is opaque provider data (Gemini thought signatures) that must be sent back unchanged. */
   toolCalls: Array<{ id: string; name: string; arguments: string; extra_content?: unknown }>;
   usage: { input: number; output: number };
+  /** Why the provider stopped; null if the stream ended without saying. */
+  finishReason?: string | null;
 }
 
 export interface LlmClient {
@@ -39,8 +41,7 @@ export function createLlm(): LlmClient {
       const stream = await client.chat.completions.create({
         model: config.llmModel,
         messages: messages as any,
-        tools: tools as any,
-        tool_choice: 'auto',
+        ...(tools.length ? { tools: tools as any, tool_choice: 'auto' as const } : {}),
         ...(config.llmTemperature !== undefined ? { temperature: config.llmTemperature } : {}),
         stream: true,
         stream_options: { include_usage: true },
@@ -49,9 +50,11 @@ export function createLlm(): LlmClient {
       const calls: LlmResult['toolCalls'] = [];
       const slotByIndex = new Map<number, number>();
       let usage = { input: 0, output: 0 };
+      let finishReason: string | null = null;
       for await (const chunk of stream as any) {
         const choice = chunk.choices?.[0];
         const delta = choice?.delta;
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
         if (delta?.content) {
           content += delta.content;
           onText(delta.content);
@@ -75,7 +78,7 @@ export function createLlm(): LlmClient {
       const toolCalls = calls
         .filter((c) => c.name)
         .map((c, i) => ({ ...c, id: c.id || `call_${Date.now()}_${i}` }));
-      return { content, toolCalls, usage };
+      return { content, toolCalls, usage, finishReason };
     },
   };
 }

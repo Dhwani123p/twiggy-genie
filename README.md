@@ -6,7 +6,7 @@ Three pieces in one Node/TypeScript service:
 2. **Twiggy MCP server** at `/mcp`: remote (Streamable HTTP), bearer token per user, typed input and output schemas. Tested over HTTP with the official MCP SDK client; setup for Claude Desktop, Cursor and MCP Inspector is below.
 3. **Genie**: Twiggy's own web agent. It has streaming chat, a visible tool-call trace and a live cart panel, and it calls the same MCP tools.
 
-**Live:** _not deployed yet_ · **MCP:** `/mcp` on the same host · **Demo login:** `demo@twiggy.app` / `twiggy-demo-2026`. The demo user is in Bengaluru, vegetarian, allergic to peanuts, with a ₹500 budget.
+**Live:** https://twiggy-genie-5bwr.onrender.com · **MCP:** `https://twiggy-genie-5bwr.onrender.com/mcp` · **Demo login:** `demo@twiggy.app` / `twiggy-demo-2026`. The demo user is in Bengaluru, vegetarian, allergic to peanuts, with a ₹500 budget.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the diagram, data model and trade-offs.
 
@@ -28,7 +28,7 @@ For development with hot reload, run `npm run dev`: the API is on :3000 and Vite
 ## Getting a test token (required contract)
 
 ```bash
-curl -X POST https://<host>/api/eval/token \
+curl -X POST https://twiggy-genie-5bwr.onrender.com/api/eval/token \
   -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # -> {"token":"tg_..."}
@@ -66,22 +66,22 @@ Errors come back as MCP tool errors (`isError: true`) with a stable `code` such 
 npx @modelcontextprotocol/inspector
 ```
 
-Choose transport *Streamable HTTP*, set the URL to `https://<host>/mcp`, and add the header `Authorization: Bearer tg_...`.
+Choose transport *Streamable HTTP*, set the URL to `https://twiggy-genie-5bwr.onrender.com/mcp`, and add the header `Authorization: Bearer tg_...`.
 
 **Cursor**: add this to `~/.cursor/mcp.json`:
 ```json
-{ "mcpServers": { "twiggy": { "url": "https://<host>/mcp", "headers": { "Authorization": "Bearer tg_..." } } } }
+{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-5bwr.onrender.com/mcp", "headers": { "Authorization": "Bearer tg_..." } } } }
 ```
 
 **Claude Desktop**: add this to `claude_desktop_config.json`, which bridges the bearer header with `mcp-remote`:
 ```json
-{ "mcpServers": { "twiggy": { "command": "npx", "args": ["-y", "mcp-remote", "https://<host>/mcp", "--header", "Authorization:Bearer ${TWIGGY_TOKEN}"], "env": { "TWIGGY_TOKEN": "tg_..." } } } }
+{ "mcpServers": { "twiggy": { "command": "npx", "args": ["-y", "mcp-remote", "https://twiggy-genie-5bwr.onrender.com/mcp", "--header", "Authorization:Bearer ${TWIGGY_TOKEN}"], "env": { "TWIGGY_TOKEN": "tg_..." } } } }
 ```
 
 Check a deployment the way the hidden tests will (traps included):
 
 ```bash
-npm run check:mcp -- https://<host>
+npm run check:mcp -- https://twiggy-genie-5bwr.onrender.com
 ```
 
 ## Feature status
@@ -126,19 +126,19 @@ Each intent runs as a real conversation. A fresh user gets the intent's profile,
 <!-- EVAL_RESULTS_START -->
 ### Results
 
-All 40 intents, `gemini-3.5-flash-lite` on Google's free tier, 22 Dec 2026. **This run predates the empty-search fix described below**; a full re-run on the current code is pending. Cost is an estimate at paid-tier prices.
+All 40 intents, `gemini-3.5-flash-lite` on Google's free tier, 24 Dec 2026. The run includes every fix below except the last one (cut-off replies), which was found by reading this run's transcripts. Cost is an estimate at paid-tier prices.
 
 | Metric | Value |
 |---|---|
 | Intents run | 40 |
 | Task success | 39/40 (97.5%) |
 | Constraint violations | 0 (in 0 runs) |
-| Errors | 0 (after 4 provider retries) |
-| Avg tool calls / task | 5.03 |
-| Avg LLM calls / task | 5.55 |
-| Avg latency / task | 22.94s (9.76s per turn), excluding rate-limit waits and failed attempts |
-| Tokens (in / out) | 876895 / 7145 |
-| Cost | $0.2809 total, $0.00702 per task |
+| Errors | 0 (after 1 provider retries) |
+| Avg tool calls / task | 4.25 |
+| Avg LLM calls / task | 4.83 |
+| Avg latency / task | 9.79s (4.08s per turn), excluding rate-limit waits and failed attempts |
+| Tokens (in / out) | 684277 / 7660 |
+| Cost | $0.2244 total, $0.00561 per task |
 
 | Check | Passed |
 |---|---|
@@ -156,16 +156,18 @@ Per-intent results: [eval-results/summary.md](eval-results/summary.md). Full tra
 
 **The one failure, #34** ("a dessert under 150", Hyderabad, tree-nut allergy) cannot be satisfied with this dataset: Hyderabad has no dessert restaurant and the cheapest safe dish there costs ₹184. Genie did not exceed the limit. It is still counted as a failure.
 
-**What the scores hide.** The checks look at carts and orders, not at whether every sentence is true. Reading the transcripts turned up two problems in runs that passed:
+**What the scores hide.** The checks look at carts and orders, not at whether every sentence is true. Reading the transcripts turned up these problems in runs that passed:
 
 - Genie said Pune had no Chinese restaurants. It has five, but every vegetarian dish in them contains soy, which that user is allergic to. Search only returned "0 results", so the model guessed a reason. `search_restaurants` now returns a `note` with the actual reason.
 - Genie told a Jain user it could not guarantee Jain food, because it searched for the word "jain" instead of relying on the dish labels. Diet and attribute words are now ignored in text search, and dishes carry their Jain flag to the model.
+- For a dessert in Mumbai, which has no dessert restaurant, Genie kept rewording the same search. Search now says when nothing in the city matches, and after 5 lookups in one message Genie has to answer. Compared with the 22 Dec run (also 39/40), tool calls per task fell from 5.03 to 4.25.
+- In #24 the model stopped mid-sentence ("We don't have any") and the run still passed. Genie now detects a cut-off reply, discards it and asks the model once more.
 <!-- EVAL_RESULTS_END -->
 
 ## Tests
 
 ```bash
-npm test         # 37 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
+npm test         # 39 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
 npm run typecheck
 ```
 

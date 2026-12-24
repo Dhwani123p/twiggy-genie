@@ -42,5 +42,7 @@ export const config = {
   llmOutputPricePerM: num(process.env.LLM_OUTPUT_PRICE_PER_M, 2.5),
   // Unset = provider default
   llmTemperature: process.env.LLM_TEMPERATURE ? Number(process.env.LLM_TEMPERATURE) : undefined,
+  // Searches and menus per user message; after this Genie must answer with what it has found.
+  agentMaxLookups: num(process.env.AGENT_MAX_LOOKUPS, 5),
   agentMaxSteps: num(process.env.AGENT_MAX_STEPS, 10),
 };

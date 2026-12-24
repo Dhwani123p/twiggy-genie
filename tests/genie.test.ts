@@ -9,14 +9,17 @@ import { getCatalog } from '../src/domain/catalog.js';
 type Step = (msgs: ChatMessage[]) => { content?: string; calls?: Array<[string, Record<string, unknown>]> };
 
 /** A fake LLM that plays a fixed script of steps, one per completion call. */
-function scripted(steps: Step[]): LlmClient & { seen: ChatMessage[][] } {
+function scripted(steps: Step[]): LlmClient & { seen: ChatMessage[][]; offered: string[][] } {
   let i = 0;
   const seen: ChatMessage[][] = [];
+  const offered: string[][] = [];
   return {
     model: 'scripted',
     seen,
-    async complete(messages, _tools, onText) {
+    offered,
+    async complete(messages, tools, onText) {
       seen.push(messages);
+      offered.push(tools.map((t) => t.function.name));
       const s = (steps[i++] ?? (() => ({ content: 'ok' })))(messages);
       if (s.content) onText(s.content);
       return {
@@ -140,6 +143,32 @@ describe('Genie guardrails', () => {
       llm: scripted([() => ({ calls: [['add_to_cart', { dish_id: 'D0001' }]] }), () => ({ calls: [['preview_order', {}]] }), () => ({ content: '₹343. Reply yes.' })]),
     });
     expect(r1.order).toBeNull();
+  });
+
+  it('replaces a reply that was cut off mid-sentence', async () => {
+    const u = await user({ city: 'Chennai', diet: 'veg', allergens: ['soy'] });
+    const full = 'Every vegetarian Chinese dish in Chennai contains soy. Would you like South Indian instead?';
+    const llm = scripted([() => ({ content: "We don't have any" }), () => ({ content: full })]);
+    let shown = '';
+    const r = await runGenieTurn({
+      userId: u.id, text: 'chinese food', llm,
+      emit: (e) => { if (e.type === 'text') shown += e.delta; if (e.type === 'text_reset') shown = e.text; },
+    });
+    expect(r.reply).toBe(full);
+    expect(shown).toBe(full);
+    expect(llm.seen).toHaveLength(2);
+  });
+
+  it('stops offering search after the lookup cap, so it always answers', async () => {
+    const u = await user({ city: 'Mumbai', diet: 'veg', allergens: ['tree_nut'] });
+    const search: Step = () => ({ calls: [['search_restaurants', { query: 'dessert' }]] });
+    const llm = scripted([search, search, search, search, search, () => ({ content: 'There are no desserts in Mumbai.' })]);
+    const r = await runGenieTurn({ userId: u.id, text: 'a dessert under 150', llm });
+    expect(llm.offered[4]).toContain('search_restaurants');
+    expect(llm.offered[5]).not.toContain('search_restaurants');
+    expect(llm.offered[5]).toContain('add_to_cart');
+    expect(r.reply).toBe('There are no desserts in Mumbai.');
+    expect(JSON.stringify(llm.seen[1])).toMatch(/Nothing in Mumbai matches/);
   });
 
   it('conversations are private to their user', async () => {

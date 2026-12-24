@@ -193,6 +193,8 @@ async function explainNoResults(u: User, p: SearchParams): Promise<string> {
       return `"${p.cuisine}" is not a cuisine here. Cuisines: ${[...new Set(all.map((r) => r.cuisine))].sort().join(', ')}. Diet (including Jain) is already applied from the profile, so search without it.`;
     if (!inCity.some((r) => r.cuisine.toLowerCase().includes(wanted))) return `There are no ${p.cuisine} restaurants in ${city}.`;
   }
+  if (p.query && !(await runSearch(u, { city, query: p.query, include_closed: true }, NO_LIMITS)).count)
+    return `Nothing in ${city} matches "${p.query}" at any price, open or closed. Cuisines in ${city}: ${[...new Set(inCity.map((r) => r.cuisine))].sort().join(', ')}.`;
   const unsafe = await runSearch(u, p, NO_LIMITS);
   if (unsafe.count) {
     const why = `the user's diet (${u.diet})${u.allergens.length ? ` or allergens (${u.allergens.join(', ')})` : ''}`;

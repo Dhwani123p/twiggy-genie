@@ -237,6 +237,9 @@ function Main({ user, setUser }: { user: User; setUser: (u: User | null) => void
         if (type === 'text') {
           finalText += e.delta;
           patch((a) => ({ ...a, text: a.text + e.delta }));
+        } else if (type === 'text_reset') {
+          finalText = e.text;
+          patch((a) => ({ ...a, text: e.text }));
         } else if (type === 'tool_call') patch((a) => ({ ...a, tools: [...a.tools, { id: e.id, name: e.name, args: e.args }] }));
         else if (type === 'tool_result') patch((a) => ({ ...a, tools: a.tools.map((t) => (t.id === e.id ? { ...t, ok: e.ok, summary: e.summary } : t)) }));
         else if (type === 'guardrail') patch((a) => ({ ...a, guards: [...a.guards, { name: e.name, reason: e.reason }] }));

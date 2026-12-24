@@ -28,6 +28,8 @@ import {
 
 export type GenieEvent =
   | { type: 'text'; delta: string }
+  /** Replaces all text sent so far this turn. */
+  | { type: 'text_reset'; text: string }
   | { type: 'tool_call'; id: string; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string }
   | { type: 'guardrail'; name: string; reason: string }
@@ -71,7 +73,18 @@ export interface TurnResult {
   usage: TurnUsage;
 }
 
+/** A final answer that is empty, hit a limit, or is a short fragment with no closing punctuation. */
+function looksCutOff(r: { content: string; finishReason?: string | null }) {
+  const text = r.content.trim();
+  return !text || r.finishReason === 'length' || (text.length < 80 && /[\p{L}\p{N},–-]$/u.test(text));
+}
+
 const HISTORY_LIMIT = 40;
+const LOOKUP_TOOLS = ['search_restaurants', 'get_menu'];
+const ENOUGH_LOOKUPS: ChatMessage = {
+  role: 'system',
+  content: 'You have searched enough for this message. Do not search again: order from the results you have, or tell the user the reason nothing fits and offer one alternative.',
+};
 
 // ---------------- conversation persistence ----------------
 async function loadConversation(userId: number, id?: string) {
@@ -294,10 +307,15 @@ export async function runGenieTurn(opts: RunTurnOptions): Promise<TurnResult> {
 
     let previewThisTurn: any = null;
     const userIdx = messages.length - 1; // this turn's user message
+    let lookups = 0;
+    let retriedCutOff = false;
     for (let step = 0; step < config.agentMaxSteps; step++) {
+      const lookupsLeft = lookups < config.agentMaxLookups;
+      const available = step === config.agentMaxSteps - 1 ? [] : lookupsLeft ? tools : tools.filter((t) => !LOOKUP_TOOLS.includes(t.function.name));
       // Safety notes sit right after the user's message; this turn's tool exchanges follow.
-      const convo = [sys, ...messages.slice(0, userIdx + 1), ...notes, ...messages.slice(userIdx + 1)];
-      const r = await llm.complete(convo, tools, (d) => {
+      const convo = [sys, ...messages.slice(0, userIdx + 1), ...notes, ...(lookupsLeft ? [] : [ENOUGH_LOOKUPS]), ...messages.slice(userIdx + 1)];
+      const replyBefore = result.reply;
+      const r = await llm.complete(convo, available, (d) => {
         result.reply += d;
         emit({ type: 'text', delta: d });
       });
@@ -306,6 +324,14 @@ export async function runGenieTurn(opts: RunTurnOptions): Promise<TurnResult> {
       result.usage.output_tokens += r.usage.output;
 
       if (!r.toolCalls.length) {
+        // Gemini occasionally ends an answer mid-sentence ("We don't have any"). Drop it and ask once more.
+        if (!retriedCutOff && step < config.agentMaxSteps - 1 && looksCutOff(r)) {
+          retriedCutOff = true;
+          console.warn(`[genie] reply cut off (finish_reason=${r.finishReason}), retrying once`);
+          result.reply = replyBefore;
+          emit({ type: 'text_reset', text: replyBefore });
+          continue;
+        }
         messages.push({ role: 'assistant', content: r.content });
         break;
       }
@@ -333,6 +359,7 @@ export async function runGenieTurn(opts: RunTurnOptions): Promise<TurnResult> {
           messages.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify({ error: { code: blocked.code, message: blocked.message } }) });
           continue;
         }
+        if (LOOKUP_TOOLS.includes(c.name)) lookups++;
         const out = await callTool(c.name, args);
         if (out.ok && ['add_to_cart', 'update_cart_item', 'clear_cart'].includes(c.name)) state.pending = null;
         let forModel: any = out.ok ? out.data : out.data;
