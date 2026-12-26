@@ -222,6 +222,12 @@ export function createApp() {
   app.get('/mcp', mcpMethodNotAllowed);
   app.delete('/mcp', mcpMethodNotAllowed);
 
+  // MCP clients probe these paths for OAuth after a 401. Twiggy uses plain bearer tokens, so answer
+  // with a real 404: the web app's HTML fallback would make them fail with a JSON parse error.
+  app.use('/.well-known', (_req, res) => {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'No OAuth here. Send Authorization: Bearer <token>.' } });
+  });
+
   // ---------- web app ----------
   const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
   if (existsSync(dist)) {

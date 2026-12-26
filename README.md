@@ -167,7 +167,7 @@ Per-intent results: [eval-results/summary.md](eval-results/summary.md). Full tra
 ## Tests
 
 ```bash
-npm test         # 39 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
+npm test         # 40 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
 npm run typecheck
 ```
 

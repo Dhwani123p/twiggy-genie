@@ -16,6 +16,14 @@ describe('MCP server over Streamable HTTP', () => {
     expect(bad.status).toBe(401);
   });
 
+  it('answers OAuth discovery with a JSON 404, not the web app', async () => {
+    for (const p of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) {
+      const r = await fetch(srv.base + p);
+      expect(r.status).toBe(404);
+      expect(r.headers.get('content-type')).toMatch(/json/);
+    }
+  });
+
   it('lists the required tools with input and output schemas', async () => {
     const m = await mcpClient(srv.base, await evalToken(srv.base, { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 }));
     const { tools } = await m.client.listTools();
