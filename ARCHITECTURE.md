@@ -84,7 +84,7 @@ In Genie the model never sees the id and cannot call `place_order` at all; only 
 
 Everything else goes to the model with instructions to pick sensible defaults (rating, ETA, budget) and ask at most one question when it truly can't choose. Requests that conflict with the profile ("prawn curry" with a shellfish allergy) get a code-generated note, so the model explains and offers safe alternatives instead of asking.
 
-**Guardrails twice.** The MCP server enforces the profile for every client. Genie adds a second layer for limits that only exist in the conversation ("no peanuts" said in chat, "under 300"). The server can't know about those.
+**Guardrails twice.** The MCP server enforces the profile for every client. Genie adds a second layer for limits that only exist in the conversation ("no peanuts" said in chat, "under 300"). The server can't know about those. A new allergy or diet mentioned after a preview cancels that preview, and Genie's gate checks the whole cart before the next one. Trade-off: chat limits are read with patterns, so an unusual phrasing can be missed; allergies saved in the profile never depend on this.
 
 **Injection handling is layered, not a single filter.**
 

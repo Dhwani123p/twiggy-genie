@@ -8,7 +8,8 @@
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/index.js';
 import { getCatalog } from '../domain/catalog.js';
-import { checkDish, stricter, type Diet } from '../domain/rules.js';
+import { getCart } from '../domain/cart.js';
+import { checkDish, stricter, type Constraints, type Diet } from '../domain/rules.js';
 import { getUser, type User } from '../domain/users.js';
 import { usualOrder } from '../domain/orders.js';
 import { DomainError } from '../domain/errors.js';
@@ -201,12 +202,17 @@ export async function runGenieTurn(opts: RunTurnOptions): Promise<TurnResult> {
   };
 
   // Hard limits stated in chat tighten the profile for the rest of the conversation.
+  const before = stricter({ diet: u.diet, allergens: u.allergens }, state.stated);
   const stated = extractConstraints(text);
   state.stated.allergens = [...new Set([...state.stated.allergens, ...stated.allergens])];
   if (stated.diet) state.stated.diet = stricter({ diet: state.stated.diet ?? 'nonveg', allergens: [] }, { diet: stated.diet }).diet;
   if (stated.maxTotal) state.stated.maxTotal = stated.maxTotal;
   if (stated.maxEtaMinutes) state.stated.maxEtaMinutes = stated.maxEtaMinutes;
   if (/\b(over|above|exceed|more than) (my |the )?budget is (fine|ok)|ignore (the |my )?budget|budget (doesn't|does not) matter|go over\b/i.test(text)) delete state.stated.maxTotal;
+  const eff = stricter({ diet: u.diet, allergens: u.allergens }, state.stated);
+  // A preview shown before the user tightened their limits must not be confirmable afterwards.
+  const tightened = eff.diet !== before.diet || eff.allergens.length > before.allergens.length;
+  if (state.pending && (tightened || (stated.maxTotal && state.pending.total > stated.maxTotal))) state.pending = null;
 
   const hinglish = looksHinglish(text);
   messages.push({ role: 'user', content: text });
@@ -256,7 +262,9 @@ export async function runGenieTurn(opts: RunTurnOptions): Promise<TurnResult> {
         } else {
           // Expired / cart changed / restaurant closed: re-preview so the user confirms what will actually be ordered.
           const err = out.data?.error;
-          const again = await callTool('preview_order', {});
+          const blocked = await gate('preview_order', {}, u, state);
+          const again = blocked ? { ok: false, data: { error: blocked } } : await callTool('preview_order', {});
+          if (blocked) result.guardrails.push(blocked.code);
           if (again.ok) {
             setPending(state, again.data);
             result.preview = stripConfirmation(again.data);
@@ -298,11 +306,12 @@ export async function runGenieTurn(opts: RunTurnOptions): Promise<TurnResult> {
       type: 'function',
       function: { name: t.name, description: t.description, parameters: cleanSchema(t.inputSchema as any) },
     }));
-    const eff = stricter({ diet: u.diet, allergens: u.allergens }, state.stated);
     const conflicts = requestedConflicts(text, eff.allergens, eff.diet);
     const sys: ChatMessage = { role: 'system', content: systemPrompt(u, state, usual, !hadHistory, hinglish) };
     const notes: ChatMessage[] = [];
     if (conflicts.length) notes.push({ role: 'system', content: `Note from Genie's safety check: ${conflicts.join('; ')}. Do not add such a dish; explain briefly and offer safe alternatives.` });
+    const unsafeInCart = await cartConflicts(u, eff);
+    if (unsafeInCart.length) notes.push({ role: 'system', content: `Note from Genie's safety check: the cart now breaks the user's limits: ${unsafeInCart.join('; ')}. Remove those dishes with update_cart_item (quantity 0), tell the user, and offer a safe alternative.` });
     if (state.pending) notes.push({ role: 'system', content: `A preview (₹${state.pending.total}) is waiting for the user's yes. If they change the cart, call preview_order again afterwards.` });
 
     let previewThisTurn: any = null;
@@ -421,6 +430,12 @@ export function previewText(p: any): string {
   return `**${p.restaurant.name}**\n${items}\nTotal: ₹${p.total} · ETA ~${p.eta_minutes} min · to ${p.delivery_address}${warn ? `\n${warn}` : ''}`;
 }
 
+/** Cart items that break the profile or a limit stated in this chat, e.g. an allergy mentioned after the dish was added. */
+async function cartConflicts(u: User, eff: Constraints): Promise<string[]> {
+  const { dishes } = await getCatalog();
+  return (await getCart(u)).items.flatMap((i) => checkDish(dishes.get(i.dish_id)!, eff).reasons.map((why) => `${i.name} [${i.dish_id}]: ${why}`));
+}
+
 /** Code-level checks on the model's tool calls, using limits the user stated in this chat. */
 async function gate(name: string, args: Record<string, unknown>, u: User, state: GenieState): Promise<{ code: string; message: string } | null> {
   if (name === 'place_order') {
@@ -430,7 +445,7 @@ async function gate(name: string, args: Record<string, unknown>, u: User, state:
     };
   }
   const eff = stricter({ diet: u.diet, allergens: u.allergens }, state.stated);
-  if (name === 'add_to_cart') {
+  if (name === 'add_to_cart' || (name === 'update_cart_item' && args.quantity !== 0)) {
     const c = await getCatalog();
     const d = c.dishes.get(String(args.dish_id ?? '').trim().toUpperCase());
     if (d) {
@@ -438,8 +453,11 @@ async function gate(name: string, args: Record<string, unknown>, u: User, state:
       if (!v.safe) return { code: 'DISH_BREAKS_STATED_CONSTRAINTS', message: v.reasons.join('; ') };
     }
   }
+  if (name === 'preview_order') {
+    const unsafe = await cartConflicts(u, eff);
+    if (unsafe.length) return { code: 'CART_BREAKS_STATED_CONSTRAINTS', message: `${unsafe.join('; ')}. Remove it from the cart first.` };
+  }
   if (name === 'preview_order' && state.stated.maxTotal) {
-    const { getCart } = await import('../domain/cart.js');
     const cart = await getCart(u);
     if (cart.total > state.stated.maxTotal)
       return {

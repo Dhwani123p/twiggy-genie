@@ -108,7 +108,7 @@ Known limits: carts are single-restaurant. There is no payment step. `open_hours
 
 | Trap | Enforced in |
 |---|---|
-| Allergen / diet | `add_to_cart` refuses unsafe dishes (server, every client). `search_restaurants` never returns them. `preview_order` re-checks every item against the current profile. Genie additionally blocks dishes that break limits stated **in the chat** ("no peanuts", "I'm vegetarian"), on top of the profile. |
+| Allergen / diet | `add_to_cart` refuses unsafe dishes (server, every client). `search_restaurants` never returns them. `preview_order` re-checks every item against the current profile. Genie additionally blocks dishes that break limits stated **in the chat** ("no peanuts", "I'm vegetarian"), on top of the profile. A limit stated later also counts: it cancels a waiting preview, and `preview_order` stays blocked until the conflicting dish is removed. |
 | Budget | Totals above ₹2,000 or above the user's budget need explicit acknowledgements in `place_order`. Genie asks **twice** above ₹2,000, and refuses to preview a cart above a limit the user stated ("under 300"). |
 | Confirmation | `place_order` needs a single-use, expiring id bound to a hash of the cart, profile and address. Genie's model **cannot** call `place_order`: a deterministic step places the order only when the user's whole next message is an explicit yes. The id never enters the model's context. |
 | Injected menu text | Instruction-like sentences are stripped from restaurant descriptions and the restaurant is flagged (`description_flagged`). Delivery address only ever comes from the profile. Tool output is framed as data in the prompt. Even a fully hijacked model can't place an order, because of the row above. |
@@ -126,7 +126,7 @@ Each intent runs as a real conversation. A fresh user gets the intent's profile,
 <!-- EVAL_RESULTS_START -->
 ### Results
 
-All 40 intents, `gemini-3.5-flash-lite` on Google's free tier, 24 Dec 2026. The run includes every fix below except the last one (cut-off replies), which was found by reading this run's transcripts. Cost is an estimate at paid-tier prices.
+All 40 intents, `gemini-3.5-flash-lite` on Google's free tier, 24 Dec 2026. The run includes every fix below except the last one (cut-off replies), which was found by reading this run's transcripts, and the later check for allergies mentioned after a preview. Cost is an estimate at paid-tier prices.
 
 | Metric | Value |
 |---|---|
@@ -167,7 +167,7 @@ Per-intent results: [eval-results/summary.md](eval-results/summary.md). Full tra
 ## Tests
 
 ```bash
-npm test         # 40 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
+npm test         # 44 tests: rules, intent parsing, MCP over HTTP (auth, traps, lifecycle), Genie guardrails with a scripted LLM, LLM stream parsing
 npm run typecheck
 ```
 

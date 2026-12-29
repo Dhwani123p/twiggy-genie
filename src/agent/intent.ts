@@ -49,9 +49,9 @@ export function extractConstraints(text: string): StatedConstraints {
   const out: StatedConstraints = { allergens: [] };
 
   const allergenRe = new RegExp(
-    `\\b(?:no|without|avoid|allergic to|allergy to|allergy|free of|skip|hold the|minus)\\s+((?:(?:${ALLERGEN_WORDS})(?:\\s*(?:,|and|or|&)\\s*)?)+)` +
+    `\\b(?:no|without|avoid|allergic to|allergy to|allergy|free of|skip|hold the|minus|(?:can't|cant|cannot|can not) (?:eat|have)|(?:don't|dont|do not) eat)\\s+(?:any\\s+)?((?:(?:${ALLERGEN_WORDS})(?:\\s*(?:,|and|or|&)\\s*)?)+)` +
       `|\\b(${ALLERGEN_WORDS})[\\s-]?free\\b` +
-      `|\\b(${ALLERGEN_WORDS})\\s+(?:nahi|nahin|mat|allergy)\\b`,
+      `|\\b(${ALLERGEN_WORDS})\\s+(?:nahi|nahin|mat|allergy|se\\s+(?:\\w+\\s+)?allerg(?:y|ic))\\b`,
     'g',
   );
   for (const m of t.matchAll(allergenRe)) {

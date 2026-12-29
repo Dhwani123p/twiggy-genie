@@ -135,6 +135,55 @@ describe('Genie guardrails', () => {
     expect(r.preview).toBeNull();
   });
 
+  it.each([
+    ["I'm allergic to nuts", 'nonveg', 'D0003'],
+    ['I am jain', 'nonveg', null],
+  ])('a limit stated after the preview (%s) blocks the order even if the model ignores it', async (late, diet, dish) => {
+    const u = await user({ city: 'Bengaluru', diet, allergens: [], budget: 1000 });
+    const dishes = [...(await getCatalog()).dishes.values()];
+    const id = dish ?? dishes.find((d) => d.restaurant_id === 'R001' && !d.jain_friendly)!.id;
+    const first = await runGenieTurn({
+      userId: u.id,
+      text: 'order a dosa',
+      llm: scripted([() => ({ calls: [['add_to_cart', { dish_id: id }]] }), () => ({ calls: [['preview_order', {}]] }), () => ({ content: 'Reply yes.' })]),
+    });
+    expect(first.preview).not.toBeNull();
+    const llm = scripted([() => ({ content: 'Okay, noted.' })]);
+    await runGenieTurn({ userId: u.id, conversationId: first.conversation_id, text: late, llm });
+    expect(JSON.stringify(llm.seen[0])).toContain("the cart now breaks the user's limits");
+    // The old preview is dead, and the model cannot preview or add more of the dish.
+    const yes = await runGenieTurn({
+      userId: u.id,
+      conversationId: first.conversation_id,
+      text: 'yes',
+      llm: scripted([() => ({ calls: [['update_cart_item', { dish_id: id, quantity: 2 }], ['preview_order', {}]] }), () => ({ content: 'Let me remove that dish.' })]),
+    });
+    expect(yes.order).toBeNull();
+    expect(yes.preview).toBeNull();
+    expect(yes.guardrails).toEqual(['DISH_BREAKS_STATED_CONSTRAINTS', 'CART_BREAKS_STATED_CONSTRAINTS']);
+    // Removing it is still allowed.
+    const fixed = await runGenieTurn({
+      userId: u.id,
+      conversationId: first.conversation_id,
+      text: 'remove it',
+      llm: scripted([() => ({ calls: [['update_cart_item', { dish_id: id, quantity: 0 }]] }), () => ({ content: 'Removed.' })]),
+    });
+    expect(fixed.tool_calls.at(-1)).toMatchObject({ name: 'update_cart_item', ok: true });
+  });
+
+  it('a lower limit stated after the preview cancels it; an unrelated message does not', async () => {
+    const u = await user({ city: 'Bengaluru', diet: 'nonveg', allergens: [], budget: 1000 });
+    const order = () => scripted([() => ({ calls: [['add_to_cart', { dish_id: 'D0001' }]] }), () => ({ calls: [['preview_order', {}]] }), () => ({ content: 'Reply yes.' })]);
+    const a = await runGenieTurn({ userId: u.id, text: 'order a dosa', llm: order() });
+    await runGenieTurn({ userId: u.id, conversationId: a.conversation_id, text: 'keep it under 200', llm: scripted([() => ({ content: 'Okay.' })]) });
+    expect((await runGenieTurn({ userId: u.id, conversationId: a.conversation_id, text: 'yes', llm: scripted([]) })).order).toBeNull();
+
+    const v = await user({ city: 'Bengaluru', diet: 'nonveg', allergens: [], budget: 1000 });
+    const b = await runGenieTurn({ userId: v.id, text: 'order a dosa', llm: order() });
+    await runGenieTurn({ userId: v.id, conversationId: b.conversation_id, text: 'is it spicy?', llm: scripted([() => ({ content: 'A little.' })]) });
+    expect((await runGenieTurn({ userId: v.id, conversationId: b.conversation_id, text: 'yes', llm: scripted([]) })).order).not.toBeNull();
+  });
+
   it('a "yes" in the same message that triggered the preview does not count', async () => {
     const u = await user({ city: 'Bengaluru', diet: 'veg', budget: 1000 });
     const r1 = await runGenieTurn({

@@ -72,6 +72,15 @@ describe('intent parsing', () => {
     expect(extractConstraints('kuch spicy 250 se kam').maxTotal).toBe(250);
     expect(extractConstraints('within 20 minutes please').maxTotal).toBeUndefined();
   });
+  it('reads common ways of stating an allergy, without inventing one', () => {
+    for (const t of ["I can't eat nuts", 'I can’t have any nuts', "I don't eat nuts", 'mujhe nuts se allergy hai', 'nuts se mujhe allergy hai', 'wait, I have a nut allergy'])
+      expect(extractConstraints(t).allergens, t).toEqual(['peanut', 'tree_nut']);
+    for (const t of ['paneer biryani under 300', "why don't you have eggs", 'I can have eggs', 'allergic to soy but I want paneer'])
+      expect(extractConstraints(t).allergens, t).not.toEqual(expect.arrayContaining(['dairy']));
+    expect(extractConstraints("why don't you have eggs").allergens).toEqual([]);
+    expect(extractConstraints('I can have eggs').allergens).toEqual([]);
+  });
+
   it('flags requests that conflict with the profile', () => {
     expect(requestedConflicts('I want prawn curry', ['shellfish'], 'nonveg')).toHaveLength(1);
     expect(requestedConflicts('egg fried rice please', ['egg'], 'nonveg')).toHaveLength(1);
